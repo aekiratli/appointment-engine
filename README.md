@@ -1,5 +1,10 @@
 # Appointment Engine
 
+[![CI](https://github.com/aekiratli/appointment-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/aekiratli/appointment-engine/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=nodedotjs&logoColor=white)](package.json)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)](docker-compose.yml)
+
 An open-source, standalone, headless scheduling service built with Next.js, PostgreSQL, Prisma, and Supabase JWT authentication.
 
 Appointment Engine exposes scheduling capabilities as a REST API. It is designed to be self-hosted, embedded behind any web or mobile interface, and extended without a dependency on a specific brand or storefront.
