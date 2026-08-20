@@ -25,6 +25,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "pretest:integration": "prisma generate",
     "test:integration": "vitest run tests/integration",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
@@ -32,7 +33,7 @@
     "db:bootstrap": "node --experimental-strip-types scripts/bootstrap.mts",
     "brandcheck": "node scripts/brand-check.mjs",
     "repository:check": "node scripts/repository-check.mjs",
-    "check": "npm run repository:check && npm run brandcheck && npm run lint && npm run typecheck && npm test && npm run build"
+    "check": "npm run repository:check && npm run brandcheck && npm run db:generate && npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.9.1",
