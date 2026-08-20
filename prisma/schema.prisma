@@ -1,0 +1,367 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MemberRole {
+  owner
+  manager
+  staff
+}
+
+enum Weekday {
+  mon
+  tue
+  wed
+  thu
+  fri
+  sat
+  sun
+}
+
+enum AppointmentStatus {
+  confirmed
+  completed
+  no_show
+  canceled
+}
+
+enum AppointmentSource {
+  public
+  management
+  integration
+}
+
+model Tenant {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String
+  slug            String   @unique
+  timezone        String   @default("UTC")
+  currency        String   @default("USD") @db.VarChar(3)
+  slotIntervalMin Int      @default(30) @map("slot_interval_min")
+  bookingLeadMin  Int      @default(120) @map("booking_lead_min")
+  cancelLimitMin  Int      @default(1440) @map("cancel_limit_min")
+  publicBooking   Boolean  @default(true) @map("public_booking")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  memberships      Membership[]
+  locations        Location[]
+  services         Service[]
+  resources        Resource[]
+  customers        Customer[]
+  appointments     Appointment[]
+  schedules        WeeklySchedule[]
+  scheduleBreaks   ScheduleBreak[]
+  timeOff          TimeOff[]
+  appointmentItems AppointmentItem[]
+  reservationParts ReservationSegment[]
+  idempotency      IdempotencyRecord[]
+
+  @@map("tenants")
+}
+
+model Membership {
+  id        String     @id @default(uuid()) @db.Uuid
+  tenantId  String     @map("tenant_id") @db.Uuid
+  authId    String     @map("auth_id") @db.Uuid
+  role      MemberRole @default(staff)
+  isActive  Boolean    @default(true) @map("is_active")
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, authId])
+  @@index([authId])
+  @@index([tenantId])
+  @@map("memberships")
+}
+
+model Location {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  name      String
+  slug      String
+  timezone  String
+  address   String?
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  locationServices LocationService[]
+  resourceLinks    ResourceLocation[]
+  schedules        WeeklySchedule[]
+  timeOff          TimeOff[]
+  appointments     Appointment[]
+  reservationParts ReservationSegment[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+  @@map("locations")
+}
+
+model Service {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  name          String
+  description   String?
+  durationMin   Int       @map("duration_min")
+  price         Decimal?  @db.Decimal(10, 2)
+  isActive      Boolean   @default(true) @map("is_active")
+  publicBooking Boolean   @default(true) @map("public_booking")
+  sortOrder     Int       @default(0) @map("sort_order")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  locations        LocationService[]
+  resources        ResourceService[]
+  appointmentItems AppointmentItem[]
+
+  @@index([tenantId])
+  @@map("services")
+}
+
+model LocationService {
+  tenantId   String @map("tenant_id") @db.Uuid
+  locationId String @map("location_id") @db.Uuid
+  serviceId  String @map("service_id") @db.Uuid
+
+  location Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  service  Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@id([locationId, serviceId])
+  @@index([tenantId])
+  @@map("location_services")
+}
+
+model Resource {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  name          String
+  description   String?
+  isActive      Boolean   @default(true) @map("is_active")
+  publicBooking Boolean   @default(true) @map("public_booking")
+  sortOrder     Int       @default(0) @map("sort_order")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  locations        ResourceLocation[]
+  services         ResourceService[]
+  schedules        WeeklySchedule[]
+  timeOff          TimeOff[]
+  appointmentItems AppointmentItem[]
+  reservationParts ReservationSegment[]
+
+  @@index([tenantId])
+  @@map("resources")
+}
+
+model ResourceLocation {
+  tenantId   String @map("tenant_id") @db.Uuid
+  resourceId String @map("resource_id") @db.Uuid
+  locationId String @map("location_id") @db.Uuid
+
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  location Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@id([resourceId, locationId])
+  @@index([tenantId])
+  @@map("resource_locations")
+}
+
+model ResourceService {
+  tenantId   String @map("tenant_id") @db.Uuid
+  resourceId String @map("resource_id") @db.Uuid
+  serviceId  String @map("service_id") @db.Uuid
+
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  service  Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@id([resourceId, serviceId])
+  @@index([tenantId])
+  @@map("resource_services")
+}
+
+model WeeklySchedule {
+  id         String  @id @default(uuid()) @db.Uuid
+  tenantId   String  @map("tenant_id") @db.Uuid
+  locationId String  @map("location_id") @db.Uuid
+  resourceId String? @map("resource_id") @db.Uuid
+  weekday    Weekday
+  startTime  String  @map("start_time") @db.VarChar(5)
+  endTime    String  @map("end_time") @db.VarChar(5)
+  isClosed   Boolean @default(false) @map("is_closed")
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  location Location        @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  resource Resource?       @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  breaks   ScheduleBreak[]
+
+  @@index([tenantId])
+  @@index([locationId, resourceId, weekday])
+  @@map("weekly_schedules")
+}
+
+model ScheduleBreak {
+  id         String @id @default(uuid()) @db.Uuid
+  tenantId   String @map("tenant_id") @db.Uuid
+  scheduleId String @map("schedule_id") @db.Uuid
+  startTime  String @map("start_time") @db.VarChar(5)
+  endTime    String @map("end_time") @db.VarChar(5)
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  schedule WeeklySchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([scheduleId])
+  @@map("schedule_breaks")
+}
+
+model TimeOff {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  resourceId String   @map("resource_id") @db.Uuid
+  locationId String?  @map("location_id") @db.Uuid
+  startsAt   DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt     DateTime @map("ends_at") @db.Timestamptz(6)
+  reason     String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resource Resource  @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  location Location? @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([resourceId, startsAt])
+  @@map("time_off")
+}
+
+model Customer {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  name            String
+  normalizedPhone String?   @map("normalized_phone")
+  email           String?
+  metadata        Json      @default("{}")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+
+  @@unique([tenantId, normalizedPhone])
+  @@index([tenantId])
+  @@map("customers")
+}
+
+model Appointment {
+  id              String            @id @default(uuid()) @db.Uuid
+  tenantId        String            @map("tenant_id") @db.Uuid
+  locationId      String            @map("location_id") @db.Uuid
+  customerId      String?           @map("customer_id") @db.Uuid
+  startsAt        DateTime          @map("starts_at") @db.Timestamptz(6)
+  endsAt          DateTime          @map("ends_at") @db.Timestamptz(6)
+  status          AppointmentStatus @default(confirmed)
+  source          AppointmentSource @default(management)
+  note            String?
+  cancelReason    String?           @map("cancel_reason")
+  manageTokenHash String?           @map("manage_token_hash") @db.VarChar(64)
+  consentMetadata Json?             @map("consent_metadata")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  canceledAt      DateTime?         @map("canceled_at") @db.Timestamptz(6)
+
+  tenant   Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  location Location             @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  customer Customer?            @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items    AppointmentItem[]
+  segments ReservationSegment[]
+
+  @@index([tenantId])
+  @@index([tenantId, locationId, startsAt])
+  @@index([customerId])
+  @@map("appointments")
+}
+
+model AppointmentItem {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  appointmentId String   @map("appointment_id") @db.Uuid
+  serviceId     String   @map("service_id") @db.Uuid
+  resourceId    String   @map("resource_id") @db.Uuid
+  sortOrder     Int      @map("sort_order")
+  serviceName   String   @map("service_name")
+  durationMin   Int      @map("duration_min")
+  price         Decimal? @db.Decimal(10, 2)
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointment Appointment         @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service     Service             @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  resource    Resource            @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+  segment     ReservationSegment?
+
+  @@unique([appointmentId, sortOrder])
+  @@index([tenantId])
+  @@index([serviceId])
+  @@index([resourceId])
+  @@map("appointment_items")
+}
+
+model ReservationSegment {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  locationId         String   @map("location_id") @db.Uuid
+  appointmentId      String   @map("appointment_id") @db.Uuid
+  appointmentItemId  String   @unique @map("appointment_item_id") @db.Uuid
+  resourceId         String   @map("resource_id") @db.Uuid
+  startsAt           DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt             DateTime @map("ends_at") @db.Timestamptz(6)
+  blocksAvailability Boolean  @default(true) @map("blocks_availability")
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  location        Location        @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  appointment     Appointment     @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  appointmentItem AppointmentItem @relation(fields: [appointmentItemId], references: [id], onDelete: Cascade)
+  resource        Resource        @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([locationId, startsAt])
+  @@index([resourceId, startsAt])
+  @@map("reservation_segments")
+}
+
+model IdempotencyRecord {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  keyHash      String   @map("key_hash") @db.VarChar(64)
+  requestHash  String   @map("request_hash") @db.VarChar(64)
+  statusCode   Int      @map("status_code")
+  responseBody Json     @map("response_body")
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, keyHash])
+  @@index([tenantId])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model RateLimitBucket {
+  keyHash String   @id @map("key_hash") @db.VarChar(64)
+  count   Int
+  resetAt DateTime @map("reset_at") @db.Timestamptz(6)
+
+  @@map("rate_limit_buckets")
+}

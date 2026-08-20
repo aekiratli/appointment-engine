@@ -1,0 +1,19 @@
+node_modules
+.next
+coverage
+*.tsbuildinfo
+
+# Local configuration and credentials
+.env*
+!.env.example
+*.key
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+
+# Logs, editors, and operating systems
+*.log
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## Unreleased
+
+### Added
+
+- Open-source project governance, security, contribution, and release documentation.
+
+## 1.0.0 - 2026-08-20
+
+### Added
+
+- Multi-tenant and multi-location scheduling API.
+- Supabase JWT authentication and membership-based authorization.
+- Resource, service, customer, schedule, time-off, and appointment management.
+- Public catalog, availability, booking, cancellation, and rescheduling endpoints.
+- PostgreSQL row-level security and exclusion constraints for booking conflicts.
+- Rate limiting, idempotency, OpenAPI output, and health endpoints.
