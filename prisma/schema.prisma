@@ -35,6 +35,23 @@ enum AppointmentSource {
   integration
 }
 
+enum NotificationEvent {
+  appointment_confirmed
+  appointment_rescheduled
+  appointment_canceled
+  appointment_reminder
+  manage_link
+  membership_invited
+}
+
+enum OutboxStatus {
+  pending
+  processing
+  delivered
+  failed
+  canceled
+}
+
 model Tenant {
   id              String   @id @default(uuid()) @db.Uuid
   name            String
@@ -44,6 +61,7 @@ model Tenant {
   slotIntervalMin Int      @default(30) @map("slot_interval_min")
   bookingLeadMin  Int      @default(120) @map("booking_lead_min")
   cancelLimitMin  Int      @default(1440) @map("cancel_limit_min")
+  reminderLeadMin Int      @default(1440) @map("reminder_lead_min")
   publicBooking   Boolean  @default(true) @map("public_booking")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -60,6 +78,8 @@ model Tenant {
   appointmentItems AppointmentItem[]
   reservationParts ReservationSegment[]
   idempotency      IdempotencyRecord[]
+  invitations      MembershipInvitation[]
+  notifications    NotificationOutbox[]
 
   @@map("tenants")
 }
@@ -68,13 +88,16 @@ model Membership {
   id        String     @id @default(uuid()) @db.Uuid
   tenantId  String     @map("tenant_id") @db.Uuid
   authId    String     @map("auth_id") @db.Uuid
+  email     String?
   role      MemberRole @default(staff)
   isActive  Boolean    @default(true) @map("is_active")
   createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, authId])
+  @@unique([tenantId, email])
   @@index([authId])
   @@index([tenantId])
   @@map("memberships")
@@ -265,27 +288,29 @@ model Customer {
 }
 
 model Appointment {
-  id              String            @id @default(uuid()) @db.Uuid
-  tenantId        String            @map("tenant_id") @db.Uuid
-  locationId      String            @map("location_id") @db.Uuid
-  customerId      String?           @map("customer_id") @db.Uuid
-  startsAt        DateTime          @map("starts_at") @db.Timestamptz(6)
-  endsAt          DateTime          @map("ends_at") @db.Timestamptz(6)
-  status          AppointmentStatus @default(confirmed)
-  source          AppointmentSource @default(management)
-  note            String?
-  cancelReason    String?           @map("cancel_reason")
-  manageTokenHash String?           @map("manage_token_hash") @db.VarChar(64)
-  consentMetadata Json?             @map("consent_metadata")
-  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
-  canceledAt      DateTime?         @map("canceled_at") @db.Timestamptz(6)
+  id                   String            @id @default(uuid()) @db.Uuid
+  tenantId             String            @map("tenant_id") @db.Uuid
+  locationId           String            @map("location_id") @db.Uuid
+  customerId           String?           @map("customer_id") @db.Uuid
+  startsAt             DateTime          @map("starts_at") @db.Timestamptz(6)
+  endsAt               DateTime          @map("ends_at") @db.Timestamptz(6)
+  status               AppointmentStatus @default(confirmed)
+  source               AppointmentSource @default(management)
+  note                 String?
+  cancelReason         String?           @map("cancel_reason")
+  manageTokenHash      String?           @map("manage_token_hash") @db.VarChar(64)
+  manageTokenExpiresAt DateTime?         @map("manage_token_expires_at") @db.Timestamptz(6)
+  consentMetadata      Json?             @map("consent_metadata")
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  canceledAt           DateTime?         @map("canceled_at") @db.Timestamptz(6)
 
-  tenant   Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  location Location             @relation(fields: [locationId], references: [id], onDelete: Restrict)
-  customer Customer?            @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  items    AppointmentItem[]
-  segments ReservationSegment[]
+  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  location      Location             @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  customer      Customer?            @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items         AppointmentItem[]
+  segments      ReservationSegment[]
+  notifications NotificationOutbox[]
 
   @@index([tenantId])
   @@index([tenantId, locationId, startsAt])
@@ -364,4 +389,56 @@ model RateLimitBucket {
   resetAt DateTime @map("reset_at") @db.Timestamptz(6)
 
   @@map("rate_limit_buckets")
+}
+
+model MembershipInvitation {
+  id              String     @id @default(uuid()) @db.Uuid
+  tenantId        String     @map("tenant_id") @db.Uuid
+  email           String
+  role            MemberRole @default(staff)
+  tokenHash       String     @unique @map("token_hash") @db.VarChar(64)
+  invitedByAuthId String     @map("invited_by_auth_id") @db.Uuid
+  expiresAt       DateTime   @map("expires_at") @db.Timestamptz(6)
+  acceptedAt      DateTime?  @map("accepted_at") @db.Timestamptz(6)
+  revokedAt       DateTime?  @map("revoked_at") @db.Timestamptz(6)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  notifications NotificationOutbox[]
+
+  @@index([tenantId, createdAt])
+  @@index([email])
+  @@index([expiresAt])
+  @@map("membership_invitations")
+}
+
+model NotificationOutbox {
+  id            String            @id @default(uuid()) @db.Uuid
+  tenantId      String            @map("tenant_id") @db.Uuid
+  appointmentId String?           @map("appointment_id") @db.Uuid
+  invitationId  String?           @map("invitation_id") @db.Uuid
+  event         NotificationEvent
+  dedupeKey     String            @map("dedupe_key") @db.VarChar(200)
+  recipient     Json
+  payload       Json
+  status        OutboxStatus      @default(pending)
+  availableAt   DateTime          @default(now()) @map("available_at") @db.Timestamptz(6)
+  attempts      Int               @default(0)
+  maxAttempts   Int               @default(8) @map("max_attempts")
+  lockedAt      DateTime?         @map("locked_at") @db.Timestamptz(6)
+  lockedBy      String?           @map("locked_by") @db.VarChar(120)
+  deliveredAt   DateTime?         @map("delivered_at") @db.Timestamptz(6)
+  lastError     String?           @map("last_error") @db.VarChar(1000)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointment Appointment?          @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  invitation  MembershipInvitation? @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, dedupeKey])
+  @@index([status, availableAt])
+  @@index([tenantId, createdAt])
+  @@index([appointmentId])
+  @@map("notification_outbox")
 }

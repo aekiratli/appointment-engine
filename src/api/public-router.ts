@@ -9,6 +9,7 @@ import {
   cancelAppointment,
   createAppointment,
   getAppointment,
+  requestManageLink,
   rescheduleAppointment,
 } from "@/domain/appointments";
 import {
@@ -40,6 +41,13 @@ async function publicAppointmentRoute(
 ): Promise<Response> {
   const appointmentId = path[1];
   if (!appointmentId) throw new ApiError(404, "not_found", "Endpoint not found.");
+  if (path[2] === "manage-link" && request.method === "POST") {
+    const address = clientAddress(request);
+    await enforceRateLimit(`public-manage-link:${tenantId}:${address}`, 5, 3600);
+    await enforceRateLimit(`public-manage-link-appointment:${tenantId}:${appointmentId}`, 3, 3600);
+    await requestManageLink(tx, tenantId, appointmentId);
+    return ok({ accepted: true }, { status: 202 });
+  }
   await enforceRateLimit(`public-manage:${tenantId}:${clientAddress(request)}`, 60, 60);
   await assertManageToken(tx, tenantId, appointmentId, bearer(request));
   if (path.length === 2 && request.method === "GET") return ok(await getAppointment(tx, tenantId, appointmentId));

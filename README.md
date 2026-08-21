@@ -17,10 +17,12 @@ Appointment Engine exposes scheduling capabilities as a REST API. It is designed
 - Authenticated management REST API
 - Rate-limited public catalog, availability, booking, cancellation, and rescheduling
 - Idempotent public booking writes
+- Transactional appointment/reminder outbox with signed webhook delivery and retries
+- Tenant discovery, owner-managed memberships, and email-bound invitations
 - PostgreSQL row-level security and database-enforced resource overlap protection
-- OpenAPI document at `/api/openapi.json`
+- Complete OpenAPI document at `/api/openapi.json`
 
-Billing, notifications, analytics, user interfaces, and operator-specific legal documents are intentionally outside this service.
+Billing, notification-provider templates, analytics, user interfaces, and operator-specific legal documents are intentionally outside this service. The engine reliably emits customer-ready notification events; the configured webhook consumer delivers them through email, SMS, WhatsApp, or another channel.
 
 ## Local setup
 
@@ -46,6 +48,12 @@ npm run dev
 
 Authenticated endpoints use `Authorization: Bearer <Supabase JWT>`. Public booking creation also requires an `Idempotency-Key` header. Its response contains a one-time `manageToken`; send that token as a bearer token to public appointment read, cancellation, and rescheduling endpoints.
 
+Run notification delivery as a separate process after configuring `NOTIFICATION_WEBHOOK_URL` and a 32+ character `NOTIFICATION_WEBHOOK_SECRET`:
+
+```bash
+npm run notifications:work
+```
+
 The security migration creates the non-owner `appointment_engine_app` database role and grants it to the migration user. If `DATABASE_URL` and `DIRECT_URL` authenticate as different database roles, grant `appointment_engine_app` to the runtime role before starting the API. Tenant transactions switch to this role so row-level policies are enforced even when the connection owner is privileged.
 
 ## Principal endpoints
@@ -57,11 +65,16 @@ The security migration creates the non-owner `appointment_engine_app` database r
 - `POST /api/v1/tenants/{tenantId}/availability`
 - `GET/POST /api/v1/tenants/{tenantId}/appointments`
 - `POST /api/v1/tenants/{tenantId}/appointments/{id}/{reschedule|cancel|status}`
+- `GET/POST /api/v1/tenants/{tenantId}/{memberships|invitations}`
+- `GET /api/v1/tenants/{tenantId}/notifications`
+- `GET /api/v1/me/tenants`
+- `POST /api/v1/invitations/{token}/accept`
 - `GET /api/public/v1/{tenantSlug}/locations`
 - `GET /api/public/v1/{tenantSlug}/{locationSlug}/catalog`
 - `POST /api/public/v1/{tenantSlug}/{locationSlug}/{availability|bookings}`
 - `GET /api/public/v1/{tenantSlug}/bookings/{id}`
 - `POST /api/public/v1/{tenantSlug}/bookings/{id}/{cancel|reschedule}`
+- `POST /api/public/v1/{tenantSlug}/bookings/{id}/manage-link`
 
 ## Verification
 

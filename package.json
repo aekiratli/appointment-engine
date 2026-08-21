@@ -31,6 +31,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:bootstrap": "node --experimental-strip-types scripts/bootstrap.mts",
+    "notifications:work": "node --experimental-strip-types scripts/notification-worker.mts",
+    "notifications:once": "node --experimental-strip-types scripts/notification-worker.mts --once",
     "brandcheck": "node scripts/brand-check.mjs",
     "repository:check": "node scripts/repository-check.mjs",
     "check": "npm run repository:check && npm run brandcheck && npm run db:generate && npm run lint && npm run typecheck && npm test && npm run build"

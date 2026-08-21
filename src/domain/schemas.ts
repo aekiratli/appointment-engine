@@ -25,6 +25,7 @@ export const tenantPatchSchema = z.object({
   slotIntervalMin: z.number().int().min(5).max(240).optional(),
   bookingLeadMin: z.number().int().min(0).max(43_200).optional(),
   cancelLimitMin: z.number().int().min(0).max(43_200).optional(),
+  reminderLeadMin: z.number().int().min(0).max(43_200).optional(),
   publicBooking: z.boolean().optional(),
 }).strict();
 
@@ -131,3 +132,21 @@ export const publicAppointmentCreateSchema = availabilitySchema.omit({ locationI
 export const rescheduleSchema = z.object({ date: localDate, time: clock }).strict();
 export const cancelSchema = z.object({ reason: z.string().trim().max(500).nullish() }).strict();
 export const statusSchema = z.object({ status: z.enum(["confirmed", "completed", "no_show"]) }).strict();
+
+export const membershipCreateSchema = z.object({
+  authId: uuid,
+  email: z.email().transform((value) => value.trim().toLowerCase()).nullish(),
+  role: z.enum(["owner", "manager", "staff"]).default("staff"),
+}).strict();
+
+export const membershipPatchSchema = z.object({
+  role: z.enum(["owner", "manager", "staff"]).optional(),
+  isActive: z.boolean().optional(),
+}).strict().refine((value) => value.role !== undefined || value.isActive !== undefined, {
+  message: "At least one membership field is required.",
+});
+
+export const invitationCreateSchema = z.object({
+  email: z.email().transform((value) => value.trim().toLowerCase()),
+  role: z.enum(["owner", "manager", "staff"]).default("staff"),
+}).strict();

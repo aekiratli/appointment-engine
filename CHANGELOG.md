@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Open-source project governance, security, contribution, and release documentation.
+- Complete OpenAPI coverage for management, public, identity, membership, and notification APIs.
+- Transactional notification outbox, scheduled reminders, signed webhook worker, retries, and delivery status API.
+- Expiring public management tokens and a non-enumerating management-link recovery flow.
+- Tenant discovery, membership management, email-bound invitations, and invitation acceptance.
+- Public booking route-level integration coverage and a PostgreSQL advisory-lock compatibility fix.
 
 ## 1.0.0 - 2026-08-20
 

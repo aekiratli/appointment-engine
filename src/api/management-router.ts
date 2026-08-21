@@ -10,6 +10,9 @@ import {
   customerPatchSchema,
   locationCreateSchema,
   locationPatchSchema,
+  invitationCreateSchema,
+  membershipCreateSchema,
+  membershipPatchSchema,
   resourceCreateSchema,
   resourcePatchSchema,
   scheduleReplaceSchema,
@@ -29,9 +32,20 @@ import {
   rescheduleAppointment,
   updateAppointmentStatus,
 } from "@/domain/appointments";
+import {
+  createInvitation,
+  createMembership,
+  deactivateMembership,
+  revokeInvitation,
+  updateMembership,
+} from "@/domain/memberships";
 
 function requireManager(role: MemberRole): void {
   if (role === "staff") throw new ApiError(403, "forbidden", "Manager access is required.");
+}
+
+function requireOwner(role: MemberRole): void {
+  if (role !== "owner") throw new ApiError(403, "forbidden", "Owner access is required.");
 }
 
 async function assertOwnedIds(
@@ -243,6 +257,101 @@ async function customersRoute(request: Request, tx: TenantTx, tenantId: string, 
   throw new ApiError(405, "bad_request", "Method not allowed.");
 }
 
+async function membershipsRoute(
+  request: Request,
+  tx: TenantTx,
+  tenantId: string,
+  role: MemberRole,
+  id?: string,
+): Promise<Response> {
+  requireOwner(role);
+  if (!id && request.method === "GET") {
+    return ok(await tx.membership.findMany({
+      where: { tenantId },
+      orderBy: [{ isActive: "desc" }, { createdAt: "asc" }],
+    }));
+  }
+  if (!id && request.method === "POST") {
+    const input = await jsonBody(request, membershipCreateSchema);
+    return ok(await createMembership(tx, tenantId, input), { status: 201 });
+  }
+  if (!id) throw new ApiError(405, "bad_request", "Method not allowed.");
+  if (request.method === "PATCH") {
+    return ok(await updateMembership(tx, tenantId, id, await jsonBody(request, membershipPatchSchema)));
+  }
+  if (request.method === "DELETE") {
+    await deactivateMembership(tx, tenantId, id);
+    return empty();
+  }
+  throw new ApiError(405, "bad_request", "Method not allowed.");
+}
+
+async function invitationsRoute(
+  request: Request,
+  tx: TenantTx,
+  tenantId: string,
+  role: MemberRole,
+  actorAuthId: string,
+  id?: string,
+): Promise<Response> {
+  requireOwner(role);
+  if (!id && request.method === "GET") {
+    return ok(await tx.membershipInvitation.findMany({
+      where: { tenantId },
+      omit: { tokenHash: true },
+      orderBy: { createdAt: "desc" },
+    }));
+  }
+  if (!id && request.method === "POST") {
+    const input = await jsonBody(request, invitationCreateSchema);
+    return ok(await createInvitation(tx, tenantId, actorAuthId, input), { status: 201 });
+  }
+  if (id && request.method === "DELETE") {
+    await revokeInvitation(tx, tenantId, id);
+    return empty();
+  }
+  throw new ApiError(405, "bad_request", "Method not allowed.");
+}
+
+async function notificationsRoute(
+  request: Request,
+  tx: TenantTx,
+  tenantId: string,
+  role: MemberRole,
+): Promise<Response> {
+  requireManager(role);
+  if (request.method !== "GET") throw new ApiError(405, "bad_request", "Method not allowed.");
+  const url = new URL(request.url);
+  const status = url.searchParams.get("status");
+  const event = url.searchParams.get("event");
+  const statuses = new Set(["pending", "processing", "delivered", "failed", "canceled"]);
+  const events = new Set([
+    "appointment_confirmed", "appointment_rescheduled", "appointment_canceled",
+    "appointment_reminder", "manage_link", "membership_invited",
+  ]);
+  if (status && !statuses.has(status)) throw new ApiError(400, "bad_request", "Invalid notification status.");
+  if (event && !events.has(event)) throw new ApiError(400, "bad_request", "Invalid notification event.");
+  const { cursor, take } = cursorParams(request);
+  const rows = await tx.notificationOutbox.findMany({
+    where: {
+      tenantId,
+      ...(status ? { status: status as never } : {}),
+      ...(event ? { event: event as never } : {}),
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: take + 1,
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    select: {
+      id: true, appointmentId: true, invitationId: true, event: true, status: true,
+      availableAt: true, attempts: true, maxAttempts: true, deliveredAt: true,
+      lastError: true, createdAt: true, updatedAt: true,
+    },
+  });
+  const hasMore = rows.length > take;
+  if (hasMore) rows.pop();
+  return ok(rows, undefined, { nextCursor: hasMore ? rows.at(-1)?.id : null });
+}
+
 async function schedulesRoute(request: Request, tx: TenantTx, tenantId: string, role: MemberRole, locationId: string): Promise<Response> {
   const location = await tx.location.findFirst({ where: { id: locationId, tenantId, deletedAt: null }, select: { id: true } });
   if (!location) throw new ApiError(404, "not_found", "Location not found.");
@@ -366,6 +475,7 @@ export async function managementRouter(
   tx: TenantTx,
   tenantId: string,
   role: MemberRole,
+  actorAuthId: string,
   path: string[],
 ): Promise<Response> {
   if (!path.length) return tenantRoute(request, tx, tenantId, role);
@@ -376,6 +486,9 @@ export async function managementRouter(
   if (path[0] === "services") return servicesRoute(request, tx, tenantId, role, path[1]);
   if (path[0] === "resources") return resourcesRoute(request, tx, tenantId, role, path[1]);
   if (path[0] === "customers") return customersRoute(request, tx, tenantId, path[1]);
+  if (path[0] === "memberships") return membershipsRoute(request, tx, tenantId, role, path[1]);
+  if (path[0] === "invitations") return invitationsRoute(request, tx, tenantId, role, actorAuthId, path[1]);
+  if (path[0] === "notifications") return notificationsRoute(request, tx, tenantId, role);
   if (path[0] === "time-offs") return timeOffRoute(request, tx, tenantId, role, path[1]);
   if (path[0] === "availability" && request.method === "POST") {
     return ok(await computeAvailability(tx, tenantId, await jsonBody(request, availabilitySchema)));

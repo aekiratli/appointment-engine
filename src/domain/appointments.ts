@@ -4,8 +4,15 @@ import Decimal from "decimal.js";
 import type { TenantTx } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { randomToken, sha256, tokenMatches } from "@/lib/crypto";
+import { serverEnv } from "@/lib/env";
 import { computeAvailability, type AvailabilityInput } from "./availability";
 import { buildSegments } from "./scheduling/segments";
+import {
+  enqueueAppointmentCanceled,
+  enqueueAppointmentConfirmed,
+  enqueueAppointmentRescheduled,
+  enqueueManageLink,
+} from "./notifications";
 
 const appointmentInclude = {
   customer: { select: { id: true, name: true, normalizedPhone: true, email: true } },
@@ -98,6 +105,9 @@ export async function createAppointment(
   const byService = new Map(services.map((service) => [service.id, service]));
   const customerId = await resolveCustomer(tx, tenantId, input.customerId, input.customer);
   const manageToken = options?.issueManageToken ? randomToken() : null;
+  const manageTokenExpiresAt = manageToken
+    ? new Date(Date.now() + serverEnv().MANAGE_TOKEN_TTL_MIN * 60_000)
+    : null;
   const startsAt = new Date(slot.startsAt);
   const endsAt = new Date(slot.endsAt);
   const appointment = await tx.appointment.create({
@@ -110,6 +120,7 @@ export async function createAppointment(
       source: input.source,
       note: input.note ?? null,
       manageTokenHash: manageToken ? sha256(manageToken) : null,
+      manageTokenExpiresAt,
       consentMetadata: input.consentMetadata
         ? input.consentMetadata as Prisma.InputJsonValue
         : Prisma.JsonNull,
@@ -154,6 +165,7 @@ export async function createAppointment(
     omit: { manageTokenHash: true },
     include: appointmentInclude,
   });
+  await enqueueAppointmentConfirmed(tx, tenantId, appointment.id, manageToken);
   return { appointment: data, manageToken };
 }
 
@@ -175,9 +187,13 @@ export async function assertManageToken(
 ) {
   const appointment = await tx.appointment.findFirst({
     where: { id: appointmentId, tenantId },
-    select: { manageTokenHash: true },
+    select: { manageTokenHash: true, manageTokenExpiresAt: true },
   });
-  if (!appointment || !tokenMatches(token, appointment.manageTokenHash)) {
+  if (
+    !appointment
+    || (appointment.manageTokenExpiresAt && appointment.manageTokenExpiresAt <= new Date())
+    || !tokenMatches(token, appointment.manageTokenHash)
+  ) {
     throw new ApiError(404, "not_found", "Appointment not found.");
   }
 }
@@ -230,6 +246,7 @@ export async function rescheduleAppointment(
     where: { id: appointmentId },
     data: { startsAt, endsAt: new Date(slot.endsAt) },
   });
+  await enqueueAppointmentRescheduled(tx, tenantId, appointmentId);
   return getAppointment(tx, tenantId, appointmentId);
 }
 
@@ -262,7 +279,25 @@ export async function cancelAppointment(
     where: { tenantId, appointmentId },
     data: { blocksAvailability: false },
   });
+  await enqueueAppointmentCanceled(tx, tenantId, appointmentId);
   return getAppointment(tx, tenantId, appointmentId);
+}
+
+export async function requestManageLink(
+  tx: TenantTx,
+  tenantId: string,
+  appointmentId: string,
+): Promise<void> {
+  const token = randomToken();
+  const queued = await enqueueManageLink(tx, tenantId, appointmentId, token);
+  if (!queued) return;
+  await tx.appointment.update({
+    where: { id: appointmentId },
+    data: {
+      manageTokenHash: sha256(token),
+      manageTokenExpiresAt: new Date(Date.now() + serverEnv().MANAGE_TOKEN_TTL_MIN * 60_000),
+    },
+  });
 }
 
 export async function updateAppointmentStatus(

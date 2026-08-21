@@ -46,6 +46,8 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/appointment_engine
       DIRECT_URL: postgresql://postgres:postgres@localhost:5432/appointment_engine
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/appointment_engine
+      SUPABASE_URL: https://example.supabase.co
+      APP_ORIGIN: https://booking.example.test
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6

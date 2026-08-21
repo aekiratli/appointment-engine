@@ -13,7 +13,14 @@ async function handle(request: Request, context: Context): Promise<Response> {
   try {
     const { tenantId, path = [] } = await context.params;
     const membership = await requireMembership(request, tenantId);
-    return withCors(request, await withTenant(tenantId, (tx) => managementRouter(request, tx, tenantId, membership.role, path)));
+    return withCors(request, await withTenant(tenantId, (tx) => managementRouter(
+      request,
+      tx,
+      tenantId,
+      membership.role,
+      membership.authId,
+      path,
+    )));
   } catch (error) {
     if (isExclusionViolation(error)) return withCors(request, errorResponse(new ApiError(409, "slot_conflict", "The requested slot was just reserved.")));
     return withCors(request, errorResponse(error));

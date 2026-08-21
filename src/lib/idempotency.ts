@@ -29,7 +29,9 @@ export async function withIdempotency<T>(
   }
   const keyHash = sha256(`${endpoint}:${key}`);
   const requestHash = sha256(canonical(requestBody));
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${keyHash}, 0))`;
+  // Prisma cannot deserialize PostgreSQL's void type. Casting preserves the
+  // transaction-scoped blocking lock while returning a supported scalar.
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${keyHash}, 0))::text AS locked`;
   const existing = await tx.idempotencyRecord.findUnique({ where: { tenantId_keyHash: { tenantId, keyHash } } });
   if (existing && existing.expiresAt > new Date()) {
     if (existing.requestHash !== requestHash) {

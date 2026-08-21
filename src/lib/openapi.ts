@@ -1,109 +1,185 @@
-const success = (schema: object) => ({
-  description: "Successful response",
-  content: { "application/json": { schema: { type: "object", properties: { data: schema }, required: ["data"] } } },
+const schemaRef = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const envelope = (schema: object, description = "Successful response") => ({
+  description,
+  content: { "application/json": { schema: { type: "object", required: ["data"], properties: { data: schema } } } },
 });
+const paginated = (item: object) => ({
+  description: "Successful paginated response",
+  content: { "application/json": { schema: {
+    type: "object", required: ["data", "meta"],
+    properties: { data: { type: "array", items: item }, meta: schemaRef("PaginationMeta") },
+  } } },
+});
+const body = (schema: object) => ({ required: true, content: { "application/json": { schema } } });
+const pathParam = (name: string, uuid = false) => ({
+  name, in: "path", required: true, schema: { type: "string", ...(uuid ? { format: "uuid" } : {}) },
+});
+const query = (name: string, schema: object) => ({ name, in: "query", required: false, schema });
+const auth = [{ supabaseJwt: [] }];
+const manageAuth = [{ manageToken: [] }];
+const authErrors = {
+  "401": { $ref: "#/components/responses/Unauthorized" },
+  "403": { $ref: "#/components/responses/Forbidden" },
+};
+const writeErrors = {
+  "400": { $ref: "#/components/responses/BadRequest" },
+  "409": { $ref: "#/components/responses/Conflict" },
+};
+const paging = [query("cursor", { type: "string", format: "uuid" }), query("limit", { type: "integer", minimum: 1, maximum: 100, default: 50 })];
+const uuid = { type: "string", format: "uuid" } as const;
+const dateTime = { type: "string", format: "date-time" } as const;
+const nullableString = { type: ["string", "null"] } as const;
+const role = { type: "string", enum: ["owner", "manager", "staff"] } as const;
 
 export const openapi = {
   openapi: "3.1.0",
   info: {
     title: "Appointment Engine API",
-    version: "1.0.0",
-    description: "Multi-tenant, multi-location scheduling and appointment API.",
+    version: "1.1.0",
+    description: "Headless scheduling API with public booking, tenant administration, invitations, and reliable notification delivery.",
   },
   servers: [{ url: "/" }],
-  tags: [{ name: "Management" }, { name: "Public booking" }, { name: "System" }],
+  tags: [
+    { name: "System" }, { name: "Identity" }, { name: "Management" },
+    { name: "Memberships" }, { name: "Notifications" }, { name: "Public booking" },
+  ],
   components: {
     securitySchemes: {
       supabaseJwt: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
       manageToken: { type: "http", scheme: "bearer" },
     },
+    responses: {
+      BadRequest: { description: "Invalid request", content: { "application/json": { schema: schemaRef("Error") } } },
+      Unauthorized: { description: "Authentication required", content: { "application/json": { schema: schemaRef("Error") } } },
+      Forbidden: { description: "Insufficient access", content: { "application/json": { schema: schemaRef("Error") } } },
+      NotFound: { description: "Record not found", content: { "application/json": { schema: schemaRef("Error") } } },
+      Conflict: { description: "State, uniqueness, or slot conflict", content: { "application/json": { schema: schemaRef("Error") } } },
+      RateLimited: { description: "Rate limit exceeded", content: { "application/json": { schema: schemaRef("Error") } } },
+    },
     schemas: {
-      Error: {
-        type: "object",
-        required: ["error"],
-        properties: {
-          error: {
-            type: "object",
-            required: ["code", "message"],
-            properties: { code: { type: "string" }, message: { type: "string" }, details: {} },
-          },
-        },
-      },
-      BookingItem: {
-        type: "object",
-        required: ["serviceId"],
-        properties: {
-          serviceId: { type: "string", format: "uuid" },
-          resourceId: { type: ["string", "null"], format: "uuid" },
-        },
-      },
-      AvailabilityRequest: {
-        type: "object",
-        required: ["locationId", "date", "items"],
-        properties: {
-          locationId: { type: "string", format: "uuid" },
-          date: { type: "string", format: "date" },
-          items: { type: "array", minItems: 1, items: { $ref: "#/components/schemas/BookingItem" } },
-        },
-      },
-      Availability: {
-        type: "object",
-        properties: {
-          date: { type: "string", format: "date" },
-          timezone: { type: "string" },
-          durationMin: { type: "integer" },
-          unbookableServiceIds: { type: "array", items: { type: "string", format: "uuid" } },
-          slots: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                time: { type: "string" },
-                startsAt: { type: "string", format: "date-time" },
-                endsAt: { type: "string", format: "date-time" },
-                freeResourceIdsByItem: {
-                  type: "array",
-                  items: { type: "array", items: { type: "string", format: "uuid" } },
-                },
-              },
-            },
-          },
-        },
-      },
+      Error: { type: "object", required: ["error"], properties: { error: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" }, details: {} } } } },
+      PaginationMeta: { type: "object", required: ["nextCursor"], properties: { nextCursor: { type: ["string", "null"], format: "uuid" } } },
+      Tenant: { type: "object", required: ["id", "name", "slug", "timezone", "currency", "publicBooking"], properties: {
+        id: uuid, name: { type: "string" }, slug: { type: "string" }, timezone: { type: "string" }, currency: { type: "string" },
+        slotIntervalMin: { type: "integer" }, bookingLeadMin: { type: "integer" }, cancelLimitMin: { type: "integer" },
+        reminderLeadMin: { type: "integer" }, publicBooking: { type: "boolean" }, createdAt: dateTime, updatedAt: dateTime,
+      } },
+      TenantPatch: { type: "object", additionalProperties: false, properties: {
+        name: { type: "string", minLength: 2, maxLength: 120 }, slug: { type: "string" }, timezone: { type: "string" }, currency: { type: "string", pattern: "^[A-Za-z]{3}$" },
+        slotIntervalMin: { type: "integer", minimum: 5, maximum: 240 }, bookingLeadMin: { type: "integer", minimum: 0, maximum: 43200 },
+        cancelLimitMin: { type: "integer", minimum: 0, maximum: 43200 }, reminderLeadMin: { type: "integer", minimum: 0, maximum: 43200 }, publicBooking: { type: "boolean" },
+      } },
+      Location: { type: "object", required: ["id", "name", "slug", "timezone"], properties: { id: uuid, name: { type: "string" }, slug: { type: "string" }, timezone: { type: "string" }, address: nullableString, isActive: { type: "boolean" }, createdAt: dateTime, updatedAt: dateTime } },
+      LocationWrite: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, slug: { type: "string" }, timezone: { type: "string" }, address: nullableString, isActive: { type: "boolean" } } },
+      Service: { type: "object", required: ["id", "name", "durationMin"], properties: { id: uuid, name: { type: "string" }, description: nullableString, durationMin: { type: "integer" }, price: nullableString, isActive: { type: "boolean" }, publicBooking: { type: "boolean" }, sortOrder: { type: "integer" }, locations: { type: "array", items: { type: "object", properties: { locationId: uuid } } } } },
+      ServiceWrite: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, description: nullableString, durationMin: { type: "integer", minimum: 1, maximum: 1440 }, price: nullableString, isActive: { type: "boolean" }, publicBooking: { type: "boolean" }, sortOrder: { type: "integer", minimum: 0 }, locationIds: { type: "array", minItems: 1, items: uuid } } },
+      Resource: { type: "object", required: ["id", "name"], properties: { id: uuid, name: { type: "string" }, description: nullableString, isActive: { type: "boolean" }, publicBooking: { type: "boolean" }, sortOrder: { type: "integer" }, locations: { type: "array", items: { type: "object", properties: { locationId: uuid } } }, services: { type: "array", items: { type: "object", properties: { serviceId: uuid } } } } },
+      ResourceWrite: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, description: nullableString, isActive: { type: "boolean" }, publicBooking: { type: "boolean" }, sortOrder: { type: "integer", minimum: 0 }, locationIds: { type: "array", minItems: 1, items: uuid }, serviceIds: { type: "array", items: uuid } } },
+      Customer: { type: "object", required: ["id", "name"], properties: { id: uuid, name: { type: "string" }, normalizedPhone: nullableString, email: { type: ["string", "null"], format: "email" }, metadata: { type: "object", additionalProperties: true }, createdAt: dateTime, updatedAt: dateTime } },
+      CustomerWrite: { type: "object", additionalProperties: false, properties: { name: { type: "string", minLength: 1, maxLength: 120 }, phone: { type: ["string", "null"], pattern: "^\\+[1-9]\\d{6,14}$" }, email: { type: ["string", "null"], format: "email" }, metadata: { type: "object", additionalProperties: true } } },
+      BookingItem: { type: "object", additionalProperties: false, required: ["serviceId"], properties: { serviceId: uuid, resourceId: { type: ["string", "null"], format: "uuid", default: null } } },
+      AvailabilityRequest: { type: "object", additionalProperties: false, required: ["locationId", "date", "items"], properties: { locationId: uuid, date: { type: "string", format: "date" }, items: { type: "array", minItems: 1, maxItems: 20, items: schemaRef("BookingItem") } } },
+      PublicAvailabilityRequest: { type: "object", additionalProperties: false, required: ["date", "items"], properties: { date: { type: "string", format: "date" }, items: { type: "array", minItems: 1, maxItems: 20, items: schemaRef("BookingItem") } } },
+      Availability: { type: "object", required: ["date", "timezone", "durationMin", "slots"], properties: { date: { type: "string", format: "date" }, timezone: { type: "string" }, durationMin: { type: "integer" }, unbookableServiceIds: { type: "array", items: uuid }, slots: { type: "array", items: { type: "object", required: ["time", "startsAt", "endsAt", "freeResourceIdsByItem"], properties: { time: { type: "string" }, startsAt: dateTime, endsAt: dateTime, freeResourceIdsByItem: { type: "array", items: { type: "array", items: uuid } } } } } } },
+      Appointment: { type: "object", required: ["id", "locationId", "startsAt", "endsAt", "status", "source", "items"], properties: {
+        id: uuid, locationId: uuid, customerId: { type: ["string", "null"], format: "uuid" }, startsAt: dateTime, endsAt: dateTime,
+        status: { type: "string", enum: ["confirmed", "completed", "no_show", "canceled"] }, source: { type: "string", enum: ["public", "management", "integration"] },
+        note: nullableString, cancelReason: nullableString, manageTokenExpiresAt: { type: ["string", "null"], format: "date-time" },
+        customer: { anyOf: [schemaRef("Customer"), { type: "null" }] }, location: schemaRef("Location"), items: { type: "array", items: { type: "object", properties: { id: uuid, serviceId: uuid, resourceId: uuid, serviceName: { type: "string" }, durationMin: { type: "integer" }, sortOrder: { type: "integer" }, price: nullableString } } },
+      } },
+      AppointmentCreate: { allOf: [schemaRef("AvailabilityRequest"), { type: "object", required: ["time"], properties: { time: { type: "string" }, customerId: { type: ["string", "null"], format: "uuid" }, customer: { anyOf: [schemaRef("CustomerWrite"), { type: "null" }] }, note: nullableString, source: { type: "string", enum: ["management", "integration"], default: "management" }, consentMetadata: { type: ["object", "null"], additionalProperties: true } } }] },
+      PublicBookingCreate: { allOf: [schemaRef("PublicAvailabilityRequest"), { type: "object", required: ["time", "customer"], properties: { time: { type: "string" }, customer: schemaRef("CustomerWrite"), note: nullableString, consentMetadata: { type: ["object", "null"], additionalProperties: true } } }] },
+      ScheduleReplace: { type: "object", additionalProperties: false, required: ["days"], properties: { resourceId: { type: ["string", "null"], format: "uuid" }, days: { type: "array", maxItems: 7, items: { type: "object", required: ["weekday", "startTime", "endTime"], properties: { weekday: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }, startTime: { type: "string" }, endTime: { type: "string" }, isClosed: { type: "boolean" }, breaks: { type: "array", items: { type: "object", required: ["startTime", "endTime"], properties: { startTime: { type: "string" }, endTime: { type: "string" } } } } } } } } },
+      TimeOff: { type: "object", required: ["id", "resourceId", "startsAt", "endsAt"], properties: { id: uuid, resourceId: uuid, locationId: { type: ["string", "null"], format: "uuid" }, startsAt: dateTime, endsAt: dateTime, reason: nullableString } },
+      Membership: { type: "object", required: ["id", "authId", "role", "isActive"], properties: { id: uuid, authId: uuid, email: { type: ["string", "null"], format: "email" }, role, isActive: { type: "boolean" }, createdAt: dateTime, updatedAt: dateTime } },
+      Invitation: { type: "object", required: ["id", "email", "role", "expiresAt"], properties: { id: uuid, email: { type: "string", format: "email" }, role, expiresAt: dateTime, acceptedAt: { type: ["string", "null"], format: "date-time" }, revokedAt: { type: ["string", "null"], format: "date-time" }, createdAt: dateTime } },
+      NotificationStatus: { type: "object", required: ["id", "event", "status", "attempts", "maxAttempts"], properties: { id: uuid, appointmentId: { type: ["string", "null"], format: "uuid" }, invitationId: { type: ["string", "null"], format: "uuid" }, event: { type: "string", enum: ["appointment_confirmed", "appointment_rescheduled", "appointment_canceled", "appointment_reminder", "manage_link", "membership_invited"] }, status: { type: "string", enum: ["pending", "processing", "delivered", "failed", "canceled"] }, availableAt: dateTime, attempts: { type: "integer" }, maxAttempts: { type: "integer" }, deliveredAt: { type: ["string", "null"], format: "date-time" }, lastError: nullableString } },
     },
   },
   paths: {
-    "/api/health/live": { get: { tags: ["System"], responses: { "200": success({ type: "object" }) } } },
-    "/api/health/ready": { get: { tags: ["System"], responses: { "200": success({ type: "object" }), "503": { description: "Database unavailable" } } } },
-    "/api/v1/tenants/{tenantId}": {
-      get: { tags: ["Management"], security: [{ supabaseJwt: [] }], responses: { "200": success({ type: "object" }) } },
-      patch: { tags: ["Management"], security: [{ supabaseJwt: [] }], responses: { "200": success({ type: "object" }) } },
+    "/api/health/live": { get: { operationId: "getLiveness", tags: ["System"], responses: { "200": envelope({ type: "object" }) } } },
+    "/api/health/ready": { get: { operationId: "getReadiness", tags: ["System"], responses: { "200": envelope({ type: "object" }), "503": { description: "Database unavailable" } } } },
+    "/api/v1/me/tenants": { get: { operationId: "listMyTenants", tags: ["Identity"], security: auth, responses: { "200": envelope({ type: "array", items: { type: "object", properties: { id: uuid, role, tenant: schemaRef("Tenant") } } }), ...authErrors } } },
+    "/api/v1/invitations/{token}/accept": { parameters: [pathParam("token")], post: { operationId: "acceptInvitation", tags: ["Identity"], security: auth, responses: { "200": envelope({ type: "object", properties: { membership: schemaRef("Membership"), tenant: schemaRef("Tenant") } }), "404": { $ref: "#/components/responses/NotFound" }, ...authErrors } } },
+    "/api/v1/tenants/{tenantId}": { parameters: [pathParam("tenantId", true)],
+      get: { operationId: "getTenant", tags: ["Management"], security: auth, responses: { "200": envelope(schemaRef("Tenant")), ...authErrors } },
+      patch: { operationId: "updateTenant", tags: ["Management"], security: auth, requestBody: body(schemaRef("TenantPatch")), responses: { "200": envelope(schemaRef("Tenant")), ...writeErrors, ...authErrors } },
     },
-    "/api/v1/tenants/{tenantId}/availability": {
-      post: {
-        tags: ["Management"], security: [{ supabaseJwt: [] }],
-        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/AvailabilityRequest" } } } },
-        responses: { "200": success({ $ref: "#/components/schemas/Availability" }) },
-      },
+    "/api/v1/tenants/{tenantId}/locations": { parameters: [pathParam("tenantId", true)],
+      get: { operationId: "listLocations", tags: ["Management"], security: auth, responses: { "200": envelope({ type: "array", items: schemaRef("Location") }), ...authErrors } },
+      post: { operationId: "createLocation", tags: ["Management"], security: auth, requestBody: body({ allOf: [schemaRef("LocationWrite")], required: ["name", "slug", "timezone"] }), responses: { "201": envelope(schemaRef("Location")), ...writeErrors, ...authErrors } },
     },
-    "/api/v1/tenants/{tenantId}/appointments": {
-      get: { tags: ["Management"], security: [{ supabaseJwt: [] }], responses: { "200": success({ type: "array", items: { type: "object" } }) } },
-      post: { tags: ["Management"], security: [{ supabaseJwt: [] }], responses: { "201": success({ type: "object" }) } },
+    "/api/v1/tenants/{tenantId}/locations/{locationId}": { parameters: [pathParam("tenantId", true), pathParam("locationId", true)],
+      get: { operationId: "getLocation", tags: ["Management"], security: auth, responses: { "200": envelope(schemaRef("Location")), ...authErrors } },
+      patch: { operationId: "updateLocation", tags: ["Management"], security: auth, requestBody: body(schemaRef("LocationWrite")), responses: { "200": envelope(schemaRef("Location")), ...writeErrors, ...authErrors } },
+      delete: { operationId: "deleteLocation", tags: ["Management"], security: auth, responses: { "204": { description: "Location soft-deleted" }, ...authErrors } },
     },
-    "/api/public/v1/{tenantSlug}/locations": {
-      get: { tags: ["Public booking"], responses: { "200": success({ type: "array", items: { type: "object" } }) } },
+    "/api/v1/tenants/{tenantId}/services": { parameters: [pathParam("tenantId", true), ...paging],
+      get: { operationId: "listServices", tags: ["Management"], security: auth, responses: { "200": paginated(schemaRef("Service")), ...authErrors } },
+      post: { operationId: "createService", tags: ["Management"], security: auth, requestBody: body({ allOf: [schemaRef("ServiceWrite")], required: ["name", "durationMin", "locationIds"] }), responses: { "201": envelope(schemaRef("Service")), ...writeErrors, ...authErrors } },
     },
-    "/api/public/v1/{tenantSlug}/{locationSlug}/catalog": {
-      get: { tags: ["Public booking"], responses: { "200": success({ type: "object" }) } },
+    "/api/v1/tenants/{tenantId}/services/{serviceId}": { parameters: [pathParam("tenantId", true), pathParam("serviceId", true)],
+      get: { operationId: "getService", tags: ["Management"], security: auth, responses: { "200": envelope(schemaRef("Service")), ...authErrors } },
+      patch: { operationId: "updateService", tags: ["Management"], security: auth, requestBody: body(schemaRef("ServiceWrite")), responses: { "200": envelope(schemaRef("Service")), ...writeErrors, ...authErrors } },
+      delete: { operationId: "deleteService", tags: ["Management"], security: auth, responses: { "204": { description: "Service soft-deleted" }, ...authErrors } },
     },
-    "/api/public/v1/{tenantSlug}/{locationSlug}/availability": {
-      post: { tags: ["Public booking"], responses: { "200": success({ $ref: "#/components/schemas/Availability" }) } },
+    "/api/v1/tenants/{tenantId}/resources": { parameters: [pathParam("tenantId", true), ...paging],
+      get: { operationId: "listResources", tags: ["Management"], security: auth, responses: { "200": paginated(schemaRef("Resource")), ...authErrors } },
+      post: { operationId: "createResource", tags: ["Management"], security: auth, requestBody: body({ allOf: [schemaRef("ResourceWrite")], required: ["name", "locationIds"] }), responses: { "201": envelope(schemaRef("Resource")), ...writeErrors, ...authErrors } },
     },
-    "/api/public/v1/{tenantSlug}/{locationSlug}/bookings": {
-      post: { tags: ["Public booking"], responses: { "201": success({ type: "object" }), "409": { description: "Conflict" }, "429": { description: "Rate limited" } } },
+    "/api/v1/tenants/{tenantId}/resources/{resourceId}": { parameters: [pathParam("tenantId", true), pathParam("resourceId", true)],
+      get: { operationId: "getResource", tags: ["Management"], security: auth, responses: { "200": envelope(schemaRef("Resource")), ...authErrors } },
+      patch: { operationId: "updateResource", tags: ["Management"], security: auth, requestBody: body(schemaRef("ResourceWrite")), responses: { "200": envelope(schemaRef("Resource")), ...writeErrors, ...authErrors } },
+      delete: { operationId: "deleteResource", tags: ["Management"], security: auth, responses: { "204": { description: "Resource soft-deleted" }, ...authErrors } },
     },
-    "/api/public/v1/{tenantSlug}/bookings/{appointmentId}": {
-      get: { tags: ["Public booking"], security: [{ manageToken: [] }], responses: { "200": success({ type: "object" }) } },
+    "/api/v1/tenants/{tenantId}/customers": { parameters: [pathParam("tenantId", true), ...paging],
+      get: { operationId: "listCustomers", tags: ["Management"], security: auth, responses: { "200": paginated(schemaRef("Customer")), ...authErrors } },
+      post: { operationId: "createCustomer", tags: ["Management"], security: auth, requestBody: body({ allOf: [schemaRef("CustomerWrite")], required: ["name"] }), responses: { "201": envelope(schemaRef("Customer")), ...writeErrors, ...authErrors } },
     },
+    "/api/v1/tenants/{tenantId}/customers/{customerId}": { parameters: [pathParam("tenantId", true), pathParam("customerId", true)],
+      get: { operationId: "getCustomer", tags: ["Management"], security: auth, responses: { "200": envelope(schemaRef("Customer")), ...authErrors } },
+      patch: { operationId: "updateCustomer", tags: ["Management"], security: auth, requestBody: body(schemaRef("CustomerWrite")), responses: { "200": envelope(schemaRef("Customer")), ...writeErrors, ...authErrors } },
+      delete: { operationId: "deleteCustomer", tags: ["Management"], security: auth, responses: { "204": { description: "Customer soft-deleted" }, ...authErrors } },
+    },
+    "/api/v1/tenants/{tenantId}/locations/{locationId}/schedules": { parameters: [pathParam("tenantId", true), pathParam("locationId", true)],
+      get: { operationId: "getSchedules", tags: ["Management"], security: auth, responses: { "200": envelope({ type: "array", items: { type: "object" } }), ...authErrors } },
+      put: { operationId: "replaceSchedule", tags: ["Management"], security: auth, requestBody: body(schemaRef("ScheduleReplace")), responses: { "200": envelope({ type: "array", items: { type: "object" } }), ...writeErrors, ...authErrors } },
+    },
+    "/api/v1/tenants/{tenantId}/time-offs": { parameters: [pathParam("tenantId", true)],
+      get: { operationId: "listTimeOff", tags: ["Management"], security: auth, responses: { "200": envelope({ type: "array", items: schemaRef("TimeOff") }), ...authErrors } },
+      post: { operationId: "createTimeOff", tags: ["Management"], security: auth, requestBody: body({ type: "object", required: ["resourceId", "startsAt", "endsAt"], properties: { resourceId: uuid, locationId: { type: ["string", "null"], format: "uuid" }, startsAt: dateTime, endsAt: dateTime, reason: nullableString } }), responses: { "201": envelope(schemaRef("TimeOff")), ...writeErrors, ...authErrors } },
+    },
+    "/api/v1/tenants/{tenantId}/time-offs/{timeOffId}": { parameters: [pathParam("tenantId", true), pathParam("timeOffId", true)], delete: { operationId: "deleteTimeOff", tags: ["Management"], security: auth, responses: { "204": { description: "Time off deleted" }, ...authErrors } } },
+    "/api/v1/tenants/{tenantId}/availability": { parameters: [pathParam("tenantId", true)], post: { operationId: "getManagementAvailability", tags: ["Management"], security: auth, requestBody: body(schemaRef("AvailabilityRequest")), responses: { "200": envelope(schemaRef("Availability")), ...writeErrors, ...authErrors } } },
+    "/api/v1/tenants/{tenantId}/appointments": { parameters: [pathParam("tenantId", true), ...paging, query("start", dateTime), query("end", dateTime), query("locationId", uuid), query("status", { type: "string", enum: ["confirmed", "completed", "no_show", "canceled"] })],
+      get: { operationId: "listAppointments", tags: ["Management"], security: auth, responses: { "200": paginated(schemaRef("Appointment")), ...authErrors } },
+      post: { operationId: "createAppointment", tags: ["Management"], security: auth, requestBody: body(schemaRef("AppointmentCreate")), responses: { "201": envelope(schemaRef("Appointment")), ...writeErrors, ...authErrors } },
+    },
+    "/api/v1/tenants/{tenantId}/appointments/{appointmentId}": { parameters: [pathParam("tenantId", true), pathParam("appointmentId", true)], get: { operationId: "getAppointment", tags: ["Management"], security: auth, responses: { "200": envelope(schemaRef("Appointment")), ...authErrors } } },
+    "/api/v1/tenants/{tenantId}/appointments/{appointmentId}/reschedule": { parameters: [pathParam("tenantId", true), pathParam("appointmentId", true)], post: { operationId: "rescheduleAppointment", tags: ["Management"], security: auth, requestBody: body({ type: "object", required: ["date", "time"], properties: { date: { type: "string", format: "date" }, time: { type: "string" } } }), responses: { "200": envelope(schemaRef("Appointment")), ...writeErrors, ...authErrors } } },
+    "/api/v1/tenants/{tenantId}/appointments/{appointmentId}/cancel": { parameters: [pathParam("tenantId", true), pathParam("appointmentId", true)], post: { operationId: "cancelAppointment", tags: ["Management"], security: auth, requestBody: body({ type: "object", properties: { reason: nullableString } }), responses: { "200": envelope(schemaRef("Appointment")), ...writeErrors, ...authErrors } } },
+    "/api/v1/tenants/{tenantId}/appointments/{appointmentId}/status": { parameters: [pathParam("tenantId", true), pathParam("appointmentId", true)], post: { operationId: "updateAppointmentStatus", tags: ["Management"], security: auth, requestBody: body({ type: "object", required: ["status"], properties: { status: { type: "string", enum: ["confirmed", "completed", "no_show"] } } }), responses: { "200": envelope(schemaRef("Appointment")), ...writeErrors, ...authErrors } } },
+    "/api/v1/tenants/{tenantId}/memberships": { parameters: [pathParam("tenantId", true)],
+      get: { operationId: "listMemberships", tags: ["Memberships"], security: auth, responses: { "200": envelope({ type: "array", items: schemaRef("Membership") }), ...authErrors } },
+      post: { operationId: "createMembership", tags: ["Memberships"], security: auth, requestBody: body({ type: "object", required: ["authId"], properties: { authId: uuid, email: { type: ["string", "null"], format: "email" }, role } }), responses: { "201": envelope(schemaRef("Membership")), ...writeErrors, ...authErrors } },
+    },
+    "/api/v1/tenants/{tenantId}/memberships/{membershipId}": { parameters: [pathParam("tenantId", true), pathParam("membershipId", true)],
+      patch: { operationId: "updateMembership", tags: ["Memberships"], security: auth, requestBody: body({ type: "object", properties: { role, isActive: { type: "boolean" } } }), responses: { "200": envelope(schemaRef("Membership")), ...writeErrors, ...authErrors } },
+      delete: { operationId: "deactivateMembership", tags: ["Memberships"], security: auth, responses: { "204": { description: "Membership deactivated" }, ...authErrors } },
+    },
+    "/api/v1/tenants/{tenantId}/invitations": { parameters: [pathParam("tenantId", true)],
+      get: { operationId: "listInvitations", tags: ["Memberships"], security: auth, responses: { "200": envelope({ type: "array", items: schemaRef("Invitation") }), ...authErrors } },
+      post: { operationId: "createInvitation", tags: ["Memberships"], security: auth, requestBody: body({ type: "object", required: ["email"], properties: { email: { type: "string", format: "email" }, role } }), responses: { "201": envelope({ type: "object", required: ["invitation", "inviteToken"], properties: { invitation: schemaRef("Invitation"), inviteToken: { type: "string", writeOnly: true } } }), ...writeErrors, ...authErrors } },
+    },
+    "/api/v1/tenants/{tenantId}/invitations/{invitationId}": { parameters: [pathParam("tenantId", true), pathParam("invitationId", true)], delete: { operationId: "revokeInvitation", tags: ["Memberships"], security: auth, responses: { "204": { description: "Invitation revoked" }, ...authErrors } } },
+    "/api/v1/tenants/{tenantId}/notifications": { parameters: [pathParam("tenantId", true), ...paging, query("status", { type: "string", enum: ["pending", "processing", "delivered", "failed", "canceled"] }), query("event", { type: "string", enum: ["appointment_confirmed", "appointment_rescheduled", "appointment_canceled", "appointment_reminder", "manage_link", "membership_invited"] })], get: { operationId: "listNotificationDeliveries", tags: ["Notifications"], security: auth, responses: { "200": paginated(schemaRef("NotificationStatus")), ...authErrors } } },
+    "/api/public/v1/{tenantSlug}/locations": { parameters: [pathParam("tenantSlug")], get: { operationId: "listPublicLocations", tags: ["Public booking"], responses: { "200": envelope({ type: "array", items: schemaRef("Location") }), "429": { $ref: "#/components/responses/RateLimited" } } } },
+    "/api/public/v1/{tenantSlug}/{locationSlug}/catalog": { parameters: [pathParam("tenantSlug"), pathParam("locationSlug")], get: { operationId: "getPublicCatalog", tags: ["Public booking"], responses: { "200": envelope({ type: "object", required: ["location", "services", "resources"], properties: { location: schemaRef("Location"), services: { type: "array", items: schemaRef("Service") }, resources: { type: "array", items: schemaRef("Resource") } } }), "429": { $ref: "#/components/responses/RateLimited" } } } },
+    "/api/public/v1/{tenantSlug}/{locationSlug}/availability": { parameters: [pathParam("tenantSlug"), pathParam("locationSlug")], post: { operationId: "getPublicAvailability", tags: ["Public booking"], requestBody: body(schemaRef("PublicAvailabilityRequest")), responses: { "200": envelope(schemaRef("Availability")), "400": { $ref: "#/components/responses/BadRequest" }, "429": { $ref: "#/components/responses/RateLimited" } } } },
+    "/api/public/v1/{tenantSlug}/{locationSlug}/bookings": { parameters: [pathParam("tenantSlug"), pathParam("locationSlug"), { name: "Idempotency-Key", in: "header", required: true, schema: { type: "string", minLength: 8, maxLength: 200 } }], post: { operationId: "createPublicBooking", tags: ["Public booking"], requestBody: body(schemaRef("PublicBookingCreate")), responses: { "201": envelope({ type: "object", required: ["appointment", "manageToken"], properties: { appointment: schemaRef("Appointment"), manageToken: { type: "string", writeOnly: true } } }), "200": envelope({ type: "object", properties: { appointment: schemaRef("Appointment"), manageToken: { type: "null" } } }, "Idempotent replay"), ...writeErrors, "429": { $ref: "#/components/responses/RateLimited" } } } },
+    "/api/public/v1/{tenantSlug}/bookings/{appointmentId}": { parameters: [pathParam("tenantSlug"), pathParam("appointmentId", true)], get: { operationId: "getPublicBooking", tags: ["Public booking"], security: manageAuth, responses: { "200": envelope(schemaRef("Appointment")), "404": { $ref: "#/components/responses/NotFound" }, "429": { $ref: "#/components/responses/RateLimited" } } } },
+    "/api/public/v1/{tenantSlug}/bookings/{appointmentId}/cancel": { parameters: [pathParam("tenantSlug"), pathParam("appointmentId", true)], post: { operationId: "cancelPublicBooking", tags: ["Public booking"], security: manageAuth, requestBody: body({ type: "object", properties: { reason: nullableString } }), responses: { "200": envelope(schemaRef("Appointment")), ...writeErrors, "404": { $ref: "#/components/responses/NotFound" }, "429": { $ref: "#/components/responses/RateLimited" } } } },
+    "/api/public/v1/{tenantSlug}/bookings/{appointmentId}/reschedule": { parameters: [pathParam("tenantSlug"), pathParam("appointmentId", true)], post: { operationId: "reschedulePublicBooking", tags: ["Public booking"], security: manageAuth, requestBody: body({ type: "object", required: ["date", "time"], properties: { date: { type: "string", format: "date" }, time: { type: "string" } } }), responses: { "200": envelope(schemaRef("Appointment")), ...writeErrors, "404": { $ref: "#/components/responses/NotFound" }, "429": { $ref: "#/components/responses/RateLimited" } } } },
+    "/api/public/v1/{tenantSlug}/bookings/{appointmentId}/manage-link": { parameters: [pathParam("tenantSlug"), pathParam("appointmentId", true)], post: { operationId: "requestPublicBookingManageLink", tags: ["Public booking"], description: "Queues a new management link to the stored customer contact without disclosing booking existence.", responses: { "202": envelope({ type: "object", required: ["accepted"], properties: { accepted: { type: "boolean" } } }, "Request accepted"), "429": { $ref: "#/components/responses/RateLimited" } } } },
   },
 } as const;

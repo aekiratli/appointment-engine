@@ -4,7 +4,7 @@
 
 Appointment Engine is a headless scheduling service. It owns tenant-aware configuration, locations, services, bookable resources, customers, availability, and appointment lifecycle state.
 
-It intentionally does not own user interfaces, billing, subscription plans, outbound notifications, analytics, operator-specific legal documents, or customer identity verification workflows.
+It intentionally does not own user interfaces, billing, subscription plans, provider-specific notification templates, analytics, operator-specific legal documents, or customer identity verification workflows. It does own notification event scheduling, retry state, and signed webhook delivery.
 
 ## Runtime layers
 
@@ -14,6 +14,7 @@ It intentionally does not own user interfaces, billing, subscription plans, outb
 4. Pure scheduling modules operate on local-day minute ranges and UTC segments.
 5. Prisma repositories execute tenant-scoped PostgreSQL transactions.
 6. PostgreSQL RLS and exclusion constraints enforce isolation and resource occupancy.
+7. A separate worker claims transactional outbox rows and delivers signed, idempotent webhook events.
 
 ## Trust boundaries
 
@@ -40,3 +41,5 @@ Wall-clock dates and times are interpreted in the location's IANA timezone. Stor
 Availability is advisory until the booking transaction commits. Every write recomputes availability from live data. The exclusion constraint closes the remaining race between concurrent transactions; the loser receives `slot_conflict`.
 
 Public booking idempotency is transactionally coupled to appointment creation. Reusing a key with different input is rejected.
+
+Appointment confirmations, reschedules, cancellations, reminders, recovered management links, and membership invitations are written to `notification_outbox` in the same transaction as the state change. Workers claim rows with `FOR UPDATE SKIP LOCKED`, retry transient failures with exponential backoff, and redact action-link payloads after successful delivery.
