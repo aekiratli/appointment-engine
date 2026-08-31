@@ -38,7 +38,7 @@
     "check": "npm run repository:check && npm run brandcheck && npm run db:generate && npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "^7.9.1",
+    "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.9.1",
     "date-fns-tz": "^3.2.0",
     "decimal.js": "^10.6.0",
